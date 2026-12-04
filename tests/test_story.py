@@ -223,6 +223,36 @@ def test_print_seconds_setting(monkeypatch):
     assert StoryPlayer(audio=FakeAudio()).print_seconds == 20
 
 
+def test_press_stops_story_only_after_the_grace_moment(tmp_path):
+    story = lib.load_story(make_story(tmp_path, sticker=True))
+    now = [100.0]
+    audio, printer = FakeAudio(), FakePrinter()
+    player = StoryPlayer(printer, audio, load_image=lambda p: p.name, print_seconds=20,
+                         clock=lambda: now[0])
+    assert not player.can_be_stopped()          # nothing playing yet
+    player.start(story)
+    now[0] = 100.5                              # bounce of the release that asked for it
+    assert not player.can_be_stopped()
+    now[0] = 101.0
+    assert player.can_be_stopped()
+
+
+def test_stopping_mid_story_stops_sound_and_drops_the_print(tmp_path):
+    story = lib.load_story(make_story(tmp_path, sticker=True))
+    audio, printer = FakeAudio(), FakePrinter()
+    printer.busy = True                         # printer busy, so the sticker waits in the queue
+    player = StoryPlayer(printer, audio, load_image=lambda p: p.name, print_seconds=20)
+    player.start(story)
+    audio.pos = 25.0                            # sticker is due and queued
+    player.update()
+    assert player.prints_waiting() == 2
+    player.stop()
+    assert audio.stopped and player.story is None
+    printer.busy = False
+    player.update()
+    assert printer.jobs == [] and not player.can_be_stopped()
+
+
 def test_sentence_share_follows_length():
     sentences = ["Short.", "A much much longer sentence here."]
     assert _sentence_at(sentences, 0, 40, 3) == "Short."

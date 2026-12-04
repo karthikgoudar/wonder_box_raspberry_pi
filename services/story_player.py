@@ -12,6 +12,7 @@ as the story finishes.
 """
 
 import os
+import time
 
 import pygame
 
@@ -83,8 +84,13 @@ def _print_seconds() -> float:
 
 
 class StoryPlayer:
-    def __init__(self, printer=None, audio=None, load_image=None, print_seconds=None):
+    # A press stops the story, but not in its first moment (button bounce)
+    STOP_GRACE_SECONDS = 1.0
+
+    def __init__(self, printer=None, audio=None, load_image=None, print_seconds=None, clock=None):
         self.printer = printer
+        self._clock = clock or time.monotonic
+        self._started_at = None
         self.print_seconds = _print_seconds() if print_seconds is None else print_seconds
         self.audio = audio or MixerAudio()
         self._load_image = load_image or load_picture
@@ -110,6 +116,7 @@ class StoryPlayer:
         self.stop()
         self._reset()
         self.story = story
+        self._started_at = self._clock()
         self._length = self.audio.length(story.audio)
         print(f"[STORY] start {story.name} '{story.title_en}' "
               f"({len(story.scenes)} scenes, {self._length or '?'} s)", flush=True)
@@ -192,6 +199,11 @@ class StoryPlayer:
     def prints_waiting(self) -> int:
         busy = 1 if self.printer is not None and self.printer.is_busy() else 0
         return len(self._queue) + busy
+
+    def can_be_stopped(self) -> bool:
+        """True once the story has played past the short grace period."""
+        return (self.story is not None and self._started_at is not None
+                and self._clock() - self._started_at >= self.STOP_GRACE_SECONDS)
 
     def is_finished(self) -> bool:
         return self.story is not None and self.narration_done and self.prints_waiting() == 0
