@@ -1,12 +1,17 @@
-"""Play a pre-recorded story: audio, a picture and words per scene, and a
-printed sticker of each scene's picture.
+"""Play a pre-recorded story: audio, a picture and words per scene, and one
+printed sticker at the end.
 
 The whole story is one audio file. update() (called every frame) reads how
 far the audio has played and, when a scene's start time from timings.txt is
-reached, switches the picture and words and queues that picture for printing.
-Prints go one at a time in order; if a scene is shorter than a print (about
-18 s at 9600 baud), the prints finish a little after the story.
+reached, switches the picture and words.
+
+Only one picture is printed: images/sticker.png, or the last scene's picture
+if the story has no sticker. It starts STORY_PRINT_SECONDS (default 20, about
+one print at 9600 baud) before the narration ends, so the sticker comes out
+as the story finishes.
 """
+
+import os
 
 import pygame
 
@@ -70,9 +75,17 @@ def _sentence_at(sentences, start, end, pos):
     return sentences[-1]
 
 
+def _print_seconds() -> float:
+    try:
+        return max(0.0, float(os.getenv("STORY_PRINT_SECONDS", "20")))
+    except ValueError:
+        return 20.0
+
+
 class StoryPlayer:
-    def __init__(self, printer=None, audio=None, load_image=None):
+    def __init__(self, printer=None, audio=None, load_image=None, print_seconds=None):
         self.printer = printer
+        self.print_seconds = _print_seconds() if print_seconds is None else print_seconds
         self.audio = audio or MixerAudio()
         self._load_image = load_image or load_picture
         self.story = None
@@ -87,7 +100,7 @@ class StoryPlayer:
         self.narration_done = False
         self._length = None
         self._queue = []
-        self._sticker_queued = False
+        self._print_queued = False
         self.printed = 0
 
     # ------------------------
@@ -123,20 +136,35 @@ class StoryPlayer:
             else:
                 self.position = pos
                 self._follow(pos)
-        if self.narration_done and not self._sticker_queued:
-            self._sticker_queued = True
-            if self.story.sticker is not None:
-                self._queue.append(self.story.sticker)
+        if not self._print_queued and self._print_due():
+            self._print_queued = True
+            picture = self._end_picture()
+            if picture is not None:
+                print(f"[STORY] printing {picture.name} at {self.position:.1f} s", flush=True)
+                self._queue.append(picture)
         self._feed_printer()
+
+    def _print_due(self) -> bool:
+        """Start the one print so it finishes as the narration ends."""
+        if self.narration_done:
+            return True
+        if self._length is None:
+            return False
+        return self.position >= self._length - self.print_seconds
+
+    def _end_picture(self):
+        if self.story.sticker is not None:
+            return self.story.sticker
+        if self.story.scenes:
+            return self.story.scenes[-1].image
+        return None
 
     def _follow(self, pos):
         scenes = self.story.scenes
         index = max((i for i, s in enumerate(scenes) if s.start <= pos), default=0)
-        while self.scene_index < index:  # never skip a scene's print
-            self.scene_index += 1
-            scene = scenes[self.scene_index]
-            self._queue.append(scene.image)
-            print(f"[STORY] scene {scene.number} at {pos:.1f} s", flush=True)
+        if self.scene_index < index:
+            self.scene_index = index
+            print(f"[STORY] scene {scenes[index].number} at {pos:.1f} s", flush=True)
         scene = scenes[self.scene_index]
         if self._shown != scene.image:
             try:
