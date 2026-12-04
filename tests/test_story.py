@@ -141,59 +141,86 @@ class FakePrinter:
         self.busy = True
 
 
-def _player(tmp_path, **kw):
+def _player(tmp_path, print_seconds=20, length=40.0, **kw):
     story = lib.load_story(make_story(tmp_path, **kw))
-    audio, printer = FakeAudio(), FakePrinter()
+    audio, printer = FakeAudio(length), FakePrinter()
     loaded = []
-    player = StoryPlayer(printer, audio, load_image=lambda p: loaded.append(p.name) or p.name)
+    player = StoryPlayer(printer, audio, load_image=lambda p: loaded.append(p.name) or p.name,
+                         print_seconds=print_seconds)
     player.start(story)
     return player, audio, printer, story
 
 
-def test_scene_picture_words_and_print_follow_the_audio(tmp_path):
+def test_scene_picture_and_words_follow_the_audio_without_printing(tmp_path):
     player, audio, printer, story = _player(tmp_path)
     assert audio.played == story.audio
     assert player.image == "scene_01.png" and player.sentence == "One."
-    assert printer.jobs == ["scene_01.png"]
 
     audio.pos = 15.0                      # second half of scene 1
     player.update()
     assert player.sentence == "Two." and player.scene_index == 0
 
-    audio.pos = 21.0                      # scene 2 starts; scene 1 still printing
+    audio.pos = 19.0                      # just before the print is due (40 - 20)
+    player.update()
+    assert printer.jobs == []             # scenes are not printed
+
+    audio.pos = 21.0                      # scene 2 starts
     player.update()
     assert player.image == "scene_02.png" and player.sentence == "Three."
-    assert printer.jobs == ["scene_01.png"] and player.prints_waiting() == 2
-
-    printer.busy = False                  # print 1 done -> print 2 starts
-    player.update()
-    assert printer.jobs == ["scene_01.png", "scene_02.png"]
 
 
-def test_story_waits_for_prints_then_finishes(tmp_path):
+def test_one_sticker_printed_so_it_finishes_with_the_story(tmp_path):
     player, audio, printer, _ = _player(tmp_path, sticker=True)
-    audio.pos = 25.0
+    audio.pos = 19.9
     player.update()
-    audio.pos = None                      # narration over
+    assert printer.jobs == []
+    audio.pos = 20.0                      # 40 s story - 20 s print
+    player.update()
+    assert printer.jobs == ["sticker.png"]
+    audio.pos = None                      # narration over, print still going
     player.update()
     assert player.narration_done and not player.is_finished()
-    for _ in range(3):                    # scene 1, scene 2, end sticker
-        printer.busy = False
-        player.update()
-    assert printer.jobs == ["scene_01.png", "scene_02.png", "sticker.png"]
     printer.busy = False
     player.update()
-    assert player.is_finished() and player.printed == 3
+    assert player.is_finished() and printer.jobs == ["sticker.png"] and player.printed == 1
 
 
-def test_no_scene_print_is_skipped_when_audio_jumps(tmp_path):
+def test_last_scene_printed_when_there_is_no_sticker(tmp_path):
     player, audio, printer, _ = _player(
         tmp_path, scenes=(("0:00", "A."), ("0:05", "B."), ("0:10", "C.")))
-    audio.pos = 12.0
+    audio.pos = 25.0
     player.update()
-    printer.busy = False; player.update()
-    printer.busy = False; player.update()
-    assert printer.jobs == ["scene_01.png", "scene_02.png", "scene_03.png"]
+    printer.busy = False
+    audio.pos = None
+    player.update()
+    assert printer.jobs == ["scene_03.png"]
+    assert player.is_finished()
+
+
+def test_short_story_prints_at_once(tmp_path):
+    player, audio, printer, _ = _player(tmp_path, sticker=True, length=10.0)
+    assert printer.jobs == ["sticker.png"]
+
+
+def test_unknown_length_prints_when_narration_ends(tmp_path):
+    story = lib.load_story(make_story(tmp_path, sticker=True))
+    audio, printer = FakeAudio(), FakePrinter()
+    audio.length = lambda path: None
+    player = StoryPlayer(printer, audio, load_image=lambda p: p.name, print_seconds=20)
+    player.start(story)
+    audio.pos = 39.0
+    player.update()
+    assert printer.jobs == []
+    audio.pos = None
+    player.update()
+    assert printer.jobs == ["sticker.png"]
+
+
+def test_print_seconds_setting(monkeypatch):
+    monkeypatch.setenv("STORY_PRINT_SECONDS", "15")
+    assert StoryPlayer(audio=FakeAudio()).print_seconds == 15
+    monkeypatch.setenv("STORY_PRINT_SECONDS", "oops")
+    assert StoryPlayer(audio=FakeAudio()).print_seconds == 20
 
 
 def test_sentence_share_follows_length():

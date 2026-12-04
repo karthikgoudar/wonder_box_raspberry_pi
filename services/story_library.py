@@ -8,8 +8,9 @@ Folder layout (the same in Google Drive and on the Pi):
           title.txt                    line 1: title; line 2: English title
           story.mp3                    the whole story, one recording
           timings.txt                  "scene_01 0:00" - when each scene starts
-          images/scene_01.png          shown and printed when scene 1 starts
-          images/sticker.png           optional, printed after the last scene
+          images/scene_01.png          shown when scene 1 starts
+          images/sticker.png           optional, the one picture printed at the end
+                                       (without it, the last scene's picture)
           text/scene_01.txt            words narrated in scene 1, shown on screen
 
 The app works everything out from the file names. Check a folder with:
