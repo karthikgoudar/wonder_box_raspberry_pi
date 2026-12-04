@@ -155,6 +155,15 @@ def something_went_wrong(reason):
     set_image(None)
     sm.transition(State.IDLE, reason=f"{reason} -> back to start")
 
+def stop_story(reason="Button pressed during story"):
+    """A press while a story plays stops it and goes back to "Press to Start".
+    A print that has already started still finishes; queued prints are dropped."""
+    if story_player is not None:
+        log_event("STORY", "STOPPED", details={"at_seconds": round(story_player.position, 1)})
+        story_player.stop()
+    set_image(None)
+    sm.transition(State.IDLE, reason=reason)
+
 def cancel():
     """Global RED button intent — transition to IDLE from allowed states.
 
@@ -246,6 +255,13 @@ while running:
                 # skip forwarding to screen
                 continue
 
+        # A press while a story plays stops it (back to "Press to Start")
+        if current_state == State.STORY and event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN, pygame.KEYDOWN):
+            if story_player is not None and story_player.can_be_stopped():
+                stop_story(reason="Screen/key pressed during story")
+                current_state = sm.get_state()
+            continue
+
         # Global input-to-start: Pressing mouse/keyboard starts LISTENING from IDLE
         if event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN, pygame.KEYDOWN):
             if current_state == State.IDLE:
@@ -272,8 +288,13 @@ while running:
 
     if held and not button_prev_held:
         # button pressed (edge)
-        # The button is ignored while a story plays; it ends on its own
-        if current_state not in (State.LISTENING, State.STORY):
+        if current_state == State.STORY:
+            # Stop the story and go back to "Press to Start"; the next press
+            # starts listening. Ignored for the first moment so a bounce of
+            # the release that asked for the story cannot stop it.
+            if story_player is not None and story_player.can_be_stopped():
+                stop_story(reason="Button pressed during story (physical)")
+        elif current_state != State.LISTENING:
             start_listening()
 
     if not held and button_prev_held:
