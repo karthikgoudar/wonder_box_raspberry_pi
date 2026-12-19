@@ -18,4 +18,5 @@ __pycache__/
 
 # Story content comes from Google Drive, not git
 /stories/
+/rhymes/
 !assets/sounds/*.wav

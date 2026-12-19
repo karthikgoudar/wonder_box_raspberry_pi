@@ -19,14 +19,16 @@ def _pygame():
 
 
 def make_story(root, lang="en", name="01_test", scenes=(("0:00", "One. Two."), ("0:20", "Three.")),
-               sticker=False, skip=()):
+               sticker=False, skip=(), audio="story.mp3", keywords=None):
     folder = root / lang / name
     (folder / "images").mkdir(parents=True)
     (folder / "text").mkdir()
     if "title" not in skip:
         (folder / "title.txt").write_text("ಆನೆ ಮತ್ತು ಇಲಿ\nThe Elephant and the Mouse\n", encoding="utf-8")
     if "audio" not in skip:
-        (folder / "story.mp3").write_bytes(b"ID3fake")
+        (folder / audio).write_bytes(b"ID3fake")
+    if keywords is not None:
+        (folder / "keywords.txt").write_text(keywords, encoding="utf-8")
     lines = []
     for i, (t, words) in enumerate(scenes, 1):
         stem = f"scene_{i:02d}"
@@ -99,6 +101,41 @@ def test_picker_takes_turns_and_falls_back_to_english(tmp_path):
     assert [picker.pick("kn").folder.name for _ in range(3)] == ["01_a", "02_b", "01_a"]
     assert picker.pick("hi").name == "en/01_c"   # no Hindi story yet
     assert lib.StoryPicker(tmp_path / "empty").pick("en") is None
+
+
+def test_rhymes_load_like_stories_with_keywords(tmp_path):
+    make_story(tmp_path, "kn", "01_aane_bantu_aane", audio="rhyme.mp3",
+               keywords="ಆನೆ ಬಂತೊಂದಾನೆ\nAane Bantondaane!\n\n# a note\naane banthu\n")
+    rhyme = lib.load_story(tmp_path / "kn" / "01_aane_bantu_aane", kind=lib.RHYME)
+    assert rhyme.kind == "rhyme" and rhyme.audio.name == "rhyme.mp3"
+    assert rhyme.keywords == ["ಆನೆ ಬಂತೊಂದಾನೆ", "aane bantondaane", "aane banthu"]
+    assert rhyme.asked_for_in("Sing Aane Bantondaane please")
+    assert rhyme.asked_for_in("ಆನೆ ಬಂತೊಂದಾನೆ ಹಾಡು")
+    assert not rhyme.asked_for_in("sing a rhyme")
+    # keywords.txt is optional
+    make_story(tmp_path, "en", "01_twinkle", audio="rhyme.mp3")
+    assert lib.load_story(tmp_path / "en" / "01_twinkle", kind=lib.RHYME).keywords == []
+    # a rhyme with no recording names rhyme.mp3
+    make_story(tmp_path, "hi", "01_x", skip=("audio",))
+    with pytest.raises(lib.StoryError, match="rhyme.mp3 is missing"):
+        lib.load_story(tmp_path / "hi" / "01_x", kind=lib.RHYME)
+
+
+def test_rhyme_picker_uses_the_rhymes_folder_and_names(tmp_path, monkeypatch):
+    rhymes = tmp_path / "rhymes"
+    make_story(rhymes, "kn", "01_aane", audio="rhyme.mp3", keywords="aane bantondaane\n")
+    make_story(rhymes, "en", "01_twinkle", audio="rhyme.mp3", keywords="twinkle twinkle\nlittle star\n")
+    make_story(rhymes, "en", "02_baa", audio="rhyme.mp3", keywords="baa baa\n")
+    monkeypatch.setenv("RHYMES_DIR", str(rhymes))
+    picker = lib.StoryPicker(kind=lib.RHYME)
+    # named: played even when the language differs
+    assert picker.pick("kn", "sing twinkle twinkle little star").name == "en/01_twinkle"
+    assert picker.pick("en", "aane bantondaane please").name == "kn/01_aane"
+    # not named: the asked-for language, taking turns
+    assert picker.pick("kn", "sing a rhyme").name == "kn/01_aane"
+    assert [picker.pick("en").name for _ in range(3)] == ["en/01_twinkle", "en/02_baa", "en/01_twinkle"]
+    # no Hindi rhyme: English
+    assert picker.pick("hi", "कविता सुनाओ").language == "en"
 
 
 def test_checker_reports_problems(tmp_path, capsys):
@@ -315,6 +352,30 @@ def test_backend_story_answer_skips_the_picture(monkeypatch):
     assert StickerResult.from_json("j", {}).intent == "sticker"
 
 
+@pytest.mark.parametrize("done,kind,language", [
+    # English speech asking for a Kannada story: play_language wins
+    ({"intent": "story", "language": "en", "play_language": "kn"}, "story", "kn"),
+    ({"intent": "rhyme", "language": "hi", "play_language": "hi"}, "rhyme", "hi"),
+    # an older backend sends only the spoken language
+    ({"intent": "story", "language": "kn-IN"}, "story", "kn"),
+])
+def test_backend_story_or_rhyme_language(monkeypatch, done, kind, language):
+    from services.ai_service import AIService
+    monkeypatch.delenv("AI_BACKEND_MODE", raising=False)
+
+    class Client:
+        def submit_sticker_stream(self, wav):
+            yield "job", {"job_id": "j"}
+            yield "text", {"text": "tell me a story in Kannada", "language": done["language"]}
+            yield "done", done
+
+    ai = AIService(client=Client())
+    ai.start_generation("rec.wav")
+    ai._thread.join(3)
+    assert ai.is_done() and ai.get_story_kind() == kind and ai.get_story_language() == language
+    assert ai.get_text() == "tell me a story in Kannada"
+
+
 def test_no_story_message():
     from ui.error_screen import ErrorScreen
 
@@ -323,6 +384,16 @@ def test_no_story_message():
             return "NO_STORY"
 
     assert ErrorScreen({}, AI()).lines == ("No stories yet.", "Ask me for a picture!")
+
+
+def test_no_rhyme_message():
+    from ui.error_screen import ErrorScreen
+
+    class AI:
+        def get_error_code(self):
+            return "NO_RHYME"
+
+    assert ErrorScreen({}, AI()).lines == ("No rhymes yet.", "Ask me for a picture!")
 
 
 # ── Button light ─────────────────────────────────────────────────────────────

@@ -85,7 +85,8 @@ class StickerResult:
     image_url: Optional[str]
     print_url: Optional[str]
     print_png_url: Optional[str]
-    intent: str = "sticker"  # "story": the child asked for a story; no picture
+    intent: str = "sticker"  # "story" / "rhyme": the child asked for one; no picture
+    play_language: Optional[str] = None  # story/rhyme: language to play it in
 
     @classmethod
     def from_json(cls, job_id: str, data: dict) -> "StickerResult":
@@ -98,6 +99,7 @@ class StickerResult:
             print_url=data.get("print_url"),
             print_png_url=data.get("print_png_url"),
             intent=data.get("intent") or "sticker",
+            play_language=data.get("play_language"),
         )
 
 
