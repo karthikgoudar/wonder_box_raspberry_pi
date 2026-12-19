@@ -21,7 +21,7 @@ from ui.current_image import set_image
 from services.audio_service import AudioService
 from services.ai_service import AIService
 from services.printer_service import PrinterService
-from services.story_library import StoryPicker
+from services.story_library import RHYME, STORY, StoryPicker
 from services.story_player import StoryPlayer
 from services.sound_service import SoundService
 
@@ -88,7 +88,7 @@ sm = StateMachine()
 audio_service = AudioService()
 ai_service = AIService()
 printer_service = PrinterService()
-story_picker = StoryPicker()
+story_pickers = {STORY: StoryPicker(kind=STORY), RHYME: StoryPicker(kind=RHYME)}
 sounds = SoundService()
 try:
     story_player = StoryPlayer(printer_service)
@@ -343,16 +343,20 @@ while running:
             something_went_wrong(f"AI failed: {err}")
         elif ai_started and ai_service.is_done() and ai_service.get_story_language():
             language = ai_service.get_story_language()
-            story = story_picker.pick(language) if story_player is not None else None
+            kind = ai_service.get_story_kind() or STORY
+            heard = ai_service.get_text() or ""
+            picker = story_pickers.get(kind, story_pickers[STORY])
+            story = picker.pick(language, heard) if story_player is not None else None
             ai_started = False
             ai_wait_logged = False
             if story is None:
-                ai_service.fail("NO_STORY", f"No {language} story stored on this box")
-                something_went_wrong("Story asked for, none stored")
+                code = "NO_RHYME" if kind == RHYME else "NO_STORY"
+                ai_service.fail(code, f"No {language} {kind} stored on this box")
+                something_went_wrong(f"{kind.title()} asked for, none stored")
             else:
-                log_event("PROCESSING", "STORY_START", details={"story": story.name})
+                log_event("PROCESSING", f"{kind.upper()}_START", details={"story": story.name, "kind": kind})
                 story_player.start(story)
-                sm.transition(State.STORY, reason=f"Story requested ({language})")
+                sm.transition(State.STORY, reason=f"{kind.title()} requested ({language})")
         elif ai_started and ai_service.is_done():
             img = ai_service.get_image()
             if img is not None:

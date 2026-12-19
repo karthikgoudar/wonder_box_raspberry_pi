@@ -10,6 +10,7 @@ class ErrorScreen(Screen):
     MESSAGES = {
         "LANGUAGE_NOT_SUPPORTED": ("Please speak in English,", "Kannada or Hindi"),
         "NO_STORY": ("No stories yet.", "Ask me for a picture!"),
+        "NO_RHYME": ("No rhymes yet.", "Ask me for a picture!"),
     }
 
     def __init__(self, callbacks, ai_service=None):

@@ -12,7 +12,8 @@ Public API (used by main.py):
     get_image()                  pygame.Surface for the LCD
     get_print_strips()           list of 1,160-byte ESC/POS strips, or None
     get_text()                   what the child said, as transcribed
-    get_story_language()         set when the child asked for a story (en/kn/hi)
+    get_story_language()         set when the child asked for a story or rhyme (en/kn/hi)
+    get_story_kind()             "story" or "rhyme" then, else None
     reset()                      abandon any in-flight job
 """
 
@@ -37,6 +38,7 @@ class AIService:
         self._error = None
         self._error_code = None  # backend code, e.g. LANGUAGE_NOT_SUPPORTED
         self._story_language = None
+        self._story_kind = None
         self._done = False
         self._failed = False
         self._generation = 0  # bumped by reset(); stale threads discard results
@@ -102,9 +104,14 @@ class AIService:
             return self._error_code
 
     def get_story_language(self):
-        """Language of a story request ("en", "kn", "hi"), or None for a picture."""
+        """Language to play a story or rhyme in ("en", "kn", "hi"), or None for a picture."""
         with self._lock:
             return self._story_language
+
+    def get_story_kind(self):
+        """"story" or "rhyme" when the child asked for one, else None."""
+        with self._lock:
+            return self._story_kind
 
     def fail(self, code, message):
         """Mark the current job failed (e.g. a story was asked for but none is stored)."""
@@ -118,6 +125,7 @@ class AIService:
             self._strips = None
             self._text = None
             self._story_language = None
+            self._story_kind = None
             self._done = False
             # A disabled service (no config) stays failed with its reason.
             if self._client is not None:
@@ -156,6 +164,7 @@ class AIService:
                 urls.update({k: v for k, v in data.items() if v})
         return StickerResult(
             intent=urls.get("intent") or "sticker",
+            play_language=urls.get("play_language"),
             job_id=job_id,
             sticker_id=urls.get("sticker_id"),
             text=text,
@@ -175,14 +184,18 @@ class AIService:
                 print("[AI] job cancelled; discarding result", flush=True)
                 return
 
-            if result.intent == "story":
+            if result.intent in ("story", "rhyme"):
+                # The language the child named ("story in Kannada"), else the
+                # one they spoke (older backends send only that)
+                language = (result.play_language or result.language or "en").split("-")[0].lower()
                 with self._lock:
                     if gen != self._generation:
                         return
-                    self._story_language = result.language or "en"
+                    self._story_language = language
+                    self._story_kind = result.intent
                     self._text = result.text
                     self._done = True
-                print(f"[AI] story requested ({self._story_language}): {result.text!r}", flush=True)
+                print(f"[AI] {result.intent} requested ({language}): {result.text!r}", flush=True)
                 return
 
             if not result.image_url:
